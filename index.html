@@ -1,7 +1,6 @@
 <!doctype html><html lang="zh-Hans"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>无水硫酸铜的Lab | CuSO427</title><link rel="icon" href="data:,">
 <link rel="preload" as="image" href="./assets/img/home.webp" fetchpriority="high">
 <link rel="preload" as="image" href="./assets/img/folio0.webp">
-<script src="./assets/data/foley.js" async></script>
 <!-- 无水硫酸铜的Lab (CuSO427)。动画检索：bangumi-data 0.3.242（CC BY 4.0），Fribb/anime-lists。影视资料来自 Cinemeta 与 Wikidata。红莉栖：tiny_kurisu_figurine by Mykhailo Moroz (misha_m), https://superspl.at/scene/a7df3108 , CC BY 4.0。木纹：Poly Haven，CC0。实物录音：BigSoundBank，CC0。
 kurisu — https://www.goodsmile.com/en/product/11001/Kurisu%20Makise%20~Reading%20Steiner~
 mayuri — https://www.kappahobby.com/products/steins-gate-mayuri-shiina-15th-anniversary-illustration-ver-deluxe-edition-1-6-scale-figure
@@ -3661,7 +3660,7 @@ const imgs={"cardBody":"./assets/img/cardBody.webp","chain":"./assets/img/chain.
 const el=id=>document.getElementById(id),view=el('view');let current='home',course=7,last=-1,activeSection=null;
 const sections=['学业','ACG','回忆','相册'],pages=['study','shelf','memory','album'];
 function crop(parent,src,alt,x=0,y=0,w=1920,h=1080){const div=document.createElement('div');div.className='crop';div.style.aspectRatio=w+'/'+h;parent.append(div);let c={div,x,y,w,h};c.img=put(c,src,alt,0,0,1920);return c}
-function put(c,src,alt,x,y,w){let p=new Image();p.alt=alt;p.src=imgs[src];p.style.cssText=`width:${w/c.w*100}%;left:${(x-c.x)/c.w*100}%;top:${(y-c.y)/c.h*100}%;pointer-events:none`;c.div.append(p);return p}
+function put(c,src,alt,x,y,w){let p=new Image();p.decoding='async';p.alt=alt;p.src=imgs[src];p.style.cssText=`width:${w/c.w*100}%;left:${(x-c.x)/c.w*100}%;top:${(y-c.y)/c.h*100}%;pointer-events:none`;c.div.append(p);return p}
 function hit(c,x,y,w,h,n,fn,id=''){let a=document.createElement('button');a.className='hit';a.style.cssText=`left:${(x-c.x)/c.w*100}%;top:${(y-c.y)/c.h*100}%;width:${w/c.w*100}%;height:${h/c.h*100}%`;a.title=n;a.setAttribute('aria-label',n);a.onclick=fn;if(id)a.id=id;a.onfocus=a.onpointerenter=()=>el('item').textContent=n;a.onblur=a.onpointerleave=()=>el('item').textContent='';c.div.append(a);return a}
 function playLabIntro(homeImg){
  if(labIntroPlayed||minimalMotion.matches){labIntroPlayed=true;return}
@@ -3696,8 +3695,14 @@ const _scriptLoads=new Map();function loadScriptVar(src,key){if(window[key])retu
 // All transients come from the inlined mono recordings. They remain useful offline.
 const voices=new Map(),decodedAudio=new Map();
 let mechanism=null;
+function warmFoley(){
+ if(!window.__LAB_FOLEY&&typeof loadScriptVar==='function'){
+  loadScriptVar('./assets/data/foley.js','__LAB_FOLEY').catch(()=>{});
+ }
+}
 function audioWake(gesture=false){
  try{
+  if(gesture)warmFoley();
   if(!mechanism)mechanism=new AudioContext({latencyHint:'interactive'});
   if(gesture&&mechanism.state!=='running')mechanism.resume().catch(()=>{});
   return mechanism;
@@ -3735,18 +3740,38 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)for(let bus
 
 // Plan B dual-mode wooden Lab key gate:
 // - Real AES-256-GCM decryption of null (memory + album images & metadata).
-// - Online mode (WORKER_URL set): zero password hash/key in HTML; Cloudflare Worker enforces
-//   KV-backed IP 5-strike 12-hour hard lockout, verifies password, issues 30-day HMAC token, and returns AES vaultKey.
-// - Offline preview mode (WORKER_URL empty): derives exact same AES-256-GCM key via PBKDF2-SHA256 (310,000 iters)
-//   and verifies via GCM authentication tag directly — zero plaintext password or hash in HTML!
-const {unlockGate,requireEditKey,isVaultOpen,workerEndpoint}=(()=>{
+// - Online mode (WORKER_URL set & reachable): Cloudflare Worker enforces KV-backed IP 5-strike 12-hour hard lockout,
+//   verifies password, issues 30-day HMAC token, and returns AES vaultKey.
+// - Resilient local fallback (when WORKER_URL is empty OR unreachable/timed out, e.g. mainland China without VPN):
+//   derives exact same AES-256-GCM key via PBKDF2-SHA256 (100,000 iters) and verifies via real GCM authentication tag —
+//   zero plaintext password or hash in HTML, instant unlock & 30-day persistence everywhere!
+const {unlockGate,requireEditKey,isVaultOpen,workerEndpoint,workerReachable,markWorkerUp,markWorkerDown}=(()=>{
  const WORKER_URL="https://cuso427-lab-gate.cuso427.workers.dev";
  const VAULT_SALT="cuso427-lab23-vault-2026",ITERS=100000;
  const TTL_MS=30*24*60*60*1000,LOCK_MS=12*60*60*1000,MAX_FAILS=5;
  const PASS_KEY='cuso427.lab23.pass3',LOCK_KEY='cuso427.lab23.lock3',WIN_PREFIX='LAB23LOCK:';
- let vaultUnlocked=false,inMemoryKey=null;
+ let vaultUnlocked=false,inMemoryKey=null,workerDownAt=0,workerDownUntil=0;
  const b64ToBytes=s=>{const bin=atob(s),out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out};
  const bytesToB64=u=>{let s='';for(let i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)};
+
+ function markWorkerUp(){workerDownAt=0;workerDownUntil=0}
+ function markWorkerDown(ms=180000){const now=Date.now();workerDownAt=now;workerDownUntil=Math.max(workerDownUntil,now+ms)}
+ function workerReachable(softCooldownMs=0){
+  if(!WORKER_URL)return false;
+  const now=Date.now();
+  if(softCooldownMs>0)return !workerDownAt||(now-workerDownAt>=softCooldownMs);
+  return now>=workerDownUntil;
+ }
+ async function fetchWithTimeout(url,init,timeoutMs){
+  const ctrl=new AbortController(),tm=setTimeout(()=>ctrl.abort(),timeoutMs);
+  try{return await fetch(url,{...init,signal:ctrl.signal})}
+  finally{clearTimeout(tm)}
+ }
+ function prefetchVault(){
+  if(!vaultUnlocked&&!privateVault?.ct&&typeof loadScriptVar==='function'){
+   loadScriptVar('./assets/data/vault.js','__LAB_VAULT').catch(()=>{});
+  }
+ }
 
  function readLock(){
   let fails=0,until=0;
@@ -3785,31 +3810,41 @@ const {unlockGate,requireEditKey,isVaultOpen,workerEndpoint}=(()=>{
   vaultUnlocked=true;inMemoryKey=rawBytes;
   return true;
  }
+ function saveSession(payload){
+  try{localStorage.setItem(PASS_KEY,JSON.stringify({v:3,until:Date.now()+TTL_MS,...payload}))}catch{}
+ }
  async function tryRestoreSession(){
   if(vaultUnlocked)return true;
   try{
    const raw=localStorage.getItem(PASS_KEY),v=raw&&JSON.parse(raw);
    if(!v||v.v!==3||!(v.until>Date.now()))return false;
-   if(WORKER_URL&&v.token){
-    const r=await fetch(WORKER_URL.replace(/\/$/,'')+'/api/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:v.token})});
-    if(!r.ok)return false;
-    const data=await r.json();
-    if(!data?.vaultKey)return false;
-    await mountVaultWithRawKey(b64ToBytes(data.vaultKey));
-    return true;
-   }
-   if(!WORKER_URL&&v.vk){
+   // Instant zero-latency local restore whenever 30-day derived vault key is cached on this device!
+   if(v.vk){
     await mountVaultWithRawKey(b64ToBytes(v.vk));
     return true;
+   }
+   // Legacy token-only session (saved before v1.2): verify online with strict 1.6s timeout, never hang!
+   if(WORKER_URL&&v.token&&workerReachable()){
+    try{
+     const r=await fetchWithTimeout(WORKER_URL.replace(/\/$/,'')+'/api/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:v.token})},1600);
+     markWorkerUp();
+     if(!r.ok)return false;
+     const data=await r.json();
+     if(!data?.vaultKey)return false;
+     await mountVaultWithRawKey(b64ToBytes(data.vaultKey));
+     saveSession({token:v.token,vk:data.vaultKey});
+     return true;
+    }catch{
+     markWorkerDown();
+     return false;
+    }
    }
   }catch{}
   return false;
  }
- function saveSession(payload){
-  try{localStorage.setItem(PASS_KEY,JSON.stringify({v:3,until:Date.now()+TTL_MS,...payload}))}catch{}
- }
  async function verifyOnline(candidate){
-  const r=await fetch(WORKER_URL.replace(/\/$/,'')+'/api/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:candidate})});
+  const r=await fetchWithTimeout(WORKER_URL.replace(/\/$/,'')+'/api/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:candidate})},2200);
+  markWorkerUp();
   const data=await r.json().catch(()=>({}));
   if(r.status===429||data.locked){
    const wait=Number(data.retryAfterMs)||LOCK_MS;
@@ -3823,24 +3858,41 @@ const {unlockGate,requireEditKey,isVaultOpen,workerEndpoint}=(()=>{
   const rawBytes=b64ToBytes(data.vaultKey);
   await mountVaultWithRawKey(rawBytes);
   writeLock(0,0);
-  saveSession({token:data.token});
+  saveSession({token:data.token,vk:data.vaultKey});
   return {ok:true};
  }
  async function verifyOffline(candidate){
   const rawBytes=await deriveRawKey(candidate);
+  // Preload encrypted vault payload before decrypt so network failure is never miscounted as wrong password!
+  if(!privateVault?.ct&&typeof loadScriptVar==='function'){
+   await loadScriptVar('./assets/data/vault.js','__LAB_VAULT');
+  }
   try{
    await mountVaultWithRawKey(rawBytes);
    writeLock(0,0);
    saveSession({vk:bytesToB64(rawBytes)});
-   return {ok:true};
+   return {ok:true,local:true};
   }catch{
    return {ok:false};
   }
+ }
+ async function verifySmart(candidate){
+  if(WORKER_URL&&workerReachable()){
+   try{
+    return await verifyOnline(candidate);
+   }catch{
+    // Worker unreachable/timed out (e.g. *.workers.dev blocked in mainland China): seamlessly fall back to local AES-GCM!
+    markWorkerDown();
+   }
+  }
+  return await verifyOffline(candidate);
  }
 
  async function unlockGate(){
   if(vaultUnlocked)return true;
   if(await tryRestoreSession())return true;
+  // Begin fetching encrypted vault bundle immediately while the user types the key!
+  prefetchVault();
   return new Promise(resolve=>{
    const modal=document.createElement('section');modal.className='authModal';modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-label','Lab的钥匙是？');
    const board=document.createElement('div');board.className='authBoard';
@@ -3876,7 +3928,7 @@ const {unlockGate,requireEditKey,isVaultOpen,workerEndpoint}=(()=>{
     const candidate=input.value;if(!candidate){status.className='authStatus isWarn';status.textContent='请先输入钥匙。';input.focus();return}
     busy=true;submit.disabled=true;status.className='authStatus';status.textContent='校验中…';
     try{
-     const res=WORKER_URL?await verifyOnline(candidate):await verifyOffline(candidate);
+     const res=await verifySmart(candidate);
      if(done)return;
      if(res.ok){
       status.className='authStatus isOk';status.textContent='已开启。';
@@ -3897,7 +3949,7 @@ const {unlockGate,requireEditKey,isVaultOpen,workerEndpoint}=(()=>{
       }
      }
     }catch(err){
-     busy=false;status.className='authStatus isWarn';status.textContent=WORKER_URL?'无法连接验证服务，请稍后重试。':(err.message||'当前环境无法校验。');
+     busy=false;status.className='authStatus isWarn';status.textContent=err?.message&&/浏览器/.test(err.message)?err.message:'加密库加载失败，请稍后重试。';
      setTimeout(()=>{if(!done&&!syncLock())submit.disabled=false},500);
     }
    };
@@ -3906,11 +3958,11 @@ const {unlockGate,requireEditKey,isVaultOpen,workerEndpoint}=(()=>{
   });
  }
  function requireEditKey(run){return unlockGate().then(ok=>{if(ok)run?.();return ok})}
- return Object.freeze({unlockGate,requireEditKey,isVaultOpen:()=>vaultUnlocked,workerEndpoint:()=>WORKER_URL});
+ return Object.freeze({unlockGate,requireEditKey,isVaultOpen:()=>vaultUnlocked,workerEndpoint:()=>WORKER_URL,workerReachable,markWorkerUp,markWorkerDown});
 })();
 
 // Real-time deduplicated visitor telemetry & live stats reader for Experimental Logbook.
-// Respects 30-min client + server per-IP deduplication; never blocks UI when offline/unreachable.
+// Respects 30-min client + server per-IP deduplication; uses shared circuit-breaker so blocked networks never stall UI.
 const {recordLabVisit,fetchLabStats,getCachedLabStats}=(()=>{
  const SEEN_KEY='cuso427.lab23.vseen1',CACHE_KEY='cuso427.lab23.stats1',COOLDOWN_MS=30*60*1000;
  let memStats=null;
@@ -3926,6 +3978,7 @@ const {recordLabVisit,fetchLabStats,getCachedLabStats}=(()=>{
  function eventKey(ev){return ev.scope==='course'?`course:${ev.id}`:ev.scope==='acg_face'?`acg_face:${ev.id}`:ev.scope}
  function recordLabVisit(events){
   const ep=endpoint();if(!ep||!Array.isArray(events)||!events.length)return;
+  if(typeof workerReachable==='function'&&!workerReachable())return;
   const now=Date.now(),seen=readSeen(),fresh=[];
   for(const ev of events){
    if(!ev||!ev.scope)continue;
@@ -3935,22 +3988,32 @@ const {recordLabVisit,fetchLabStats,getCachedLabStats}=(()=>{
   }
   if(!fresh.length)return;
   writeSeen(seen);
-  const ctrl=new AbortController(),tm=setTimeout(()=>ctrl.abort(),6500);
+  const ctrl=new AbortController(),tm=setTimeout(()=>ctrl.abort(),2400);
   fetch(ep+'/api/visit',{
    method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({events:fresh}),signal:ctrl.signal,keepalive:true
-  }).then(r=>r.ok?r.json():null).then(d=>{if(d?.ok)saveStats(d)}).catch(()=>{}).finally(()=>clearTimeout(tm));
+  }).then(r=>{if(typeof markWorkerUp==='function')markWorkerUp();return r.ok?r.json():null}).then(d=>{if(d?.ok)saveStats(d)}).catch(()=>{
+   if(typeof markWorkerDown==='function')markWorkerDown();
+   // Roll back client cooldown keys so turning on VPN later still records the visit
+   const cur=readSeen();for(const ev of fresh)delete cur[eventKey(ev)];writeSeen(cur);
+  }).finally(()=>clearTimeout(tm));
  }
  async function fetchLabStats(){
   const ep=endpoint();if(!ep)return {ok:false,data:memStats,offline:true};
-  const ctrl=new AbortController(),tm=setTimeout(()=>ctrl.abort(),5500);
+  // If worker literally just failed within the last 12s, return cached state instantaneously without stalling
+  if(typeof workerReachable==='function'&&!workerReachable(12000)){
+   return {ok:false,data:memStats,offline:true};
+  }
+  const ctrl=new AbortController(),tm=setTimeout(()=>ctrl.abort(),2200);
   try{
    const r=await fetch(ep+'/api/stats',{method:'GET',cache:'no-store',signal:ctrl.signal});
+   if(typeof markWorkerUp==='function')markWorkerUp();
    if(!r.ok)throw new Error('HTTP '+r.status);
    const d=await r.json();
    if(d?.ok){saveStats(d);return {ok:true,data:d,offline:false}}
    return {ok:false,data:memStats,offline:true};
   }catch{
+   if(typeof markWorkerDown==='function')markWorkerDown();
    return {ok:false,data:memStats,offline:true};
   }finally{clearTimeout(tm)}
  }
@@ -4066,8 +4129,16 @@ document.addEventListener('visibilitychange',syncClock);window.addEventListener(
 const carriages={"1": {"frame": [317, 309, 965, 524], "barrel": [640.9923922981776, 497.6913109480105], "top": 264, "base": 439, "eye": [46, 84.13128205128206, 0.985200845665962, 0.8758974358974358, 1140, -23.131578947368446, 0.00026405392259050794, 264]}, "0": {"frame": [317, 94, 965, 314], "barrel": [640.9923922981776, 287.9086723395958], "top": 19, "base": 200, "eye": [46, 84.13128205128206, 0.985200845665962, 0.8758974358974358, 1140, -23.131578947368446, 0.00026405392259050794, 264]}, "2": {"frame": [317, 519, 965, 707], "barrel": [640.9923922981776, 681.1414007771263], "top": 503, "base": 648, "eye": [46, 84.13128205128206, 0.985200845665962, 0.8758974358974358, 1140, -23.131578947368446, 0.00026405392259050794, 264]}, "3": {"frame": [317, 702, 965, 914], "barrel": [640.9923922981776, 888.290784507611], "top": 712, "base": 884, "eye": [46, 84.13128205128206, 0.985200845665962, 0.8758974358974358, 1140, -23.131578947368446, 0.00026405392259050794, 264]}};
 const sat01=t=>Math.max(0,Math.min(t,1)),ease=t=>(t=sat01(t),t*t*(3-2*t)),lerp=(a,b,t)=>a+(b-a)*t;
 const metalNames=['flap','flapopen','torque','catch','cylinder','pin','returnPlate','peg','brassKey','grip','stroke','hinge','swing','reveal0','reveal1',...Array.from({length:4},(_,i)=>['bay'+i,'glass'+i]).flat()];
+const doorCommonNames=['flap','flapopen','torque','catch','cylinder','pin','stroke'];
 const stockParts={};let _forged=null;
-function ensureForged(){return _forged??=(Promise.all(metalNames.map(async k=>stockParts[k]=await loadPlate(k))).catch(()=>{_forged=null;return null}))}
+function ensureParts(names){
+ const todo=names.filter(k=>!stockParts[k]&&imgs[k]);
+ if(!todo.length)return Promise.resolve(stockParts);
+ return Promise.all(todo.map(async k=>stockParts[k]=await loadPlate(k))).then(()=>stockParts).catch(()=>null);
+}
+function ensureDoorParts(i){return ensureParts([...doorCommonNames,'bay'+i,'glass'+i])}
+function ensureVitrineParts(index){return ensureParts(['grip','hinge','swing','reveal'+index])}
+function ensureForged(){return _forged??=(ensureParts(metalNames).then(r=>{if(!r)_forged=null;return r}))}
 let passage=null,roomView=null;
 function hangKey(c,kind){
  // On every shelf the solid post spans 47..220. The hook, not the sign, is the pivot.
@@ -4171,10 +4242,17 @@ function passDoor(c,i,returning=false){
  }
  passage={kind:event,cancel:()=>finish(true)};
  if(minimalMotion.matches){foley(event);finish();return}
- ensureForged().then(parts=>{
+ ensureDoorParts(i).then(parts=>{
   if(done||!surface.isConnected)return;
   foley(event);if(!parts){finish();return}
-  if(!returning)loadPlate(pages[i]).catch(()=>{});
+  if(!returning){
+   loadPlate(pages[i]).catch(()=>{});
+   if(i===0)prefetchPlates(['study','surround','edges','returnPlate','pegBase','pegCap','chain','hanging']);
+   else if(i===1){
+    prefetchPlates(['shelf','surround','machine','ledge','trim0','trim1','corner0','corner1','cheek','socket20','selector20','pointer20','returnPlate','pegBase','pegCap','chain','hanging']);
+    if(typeof prefetchAcgFace==='function')prefetchAcgFace(shelfMod(shelfPrefs.turn));
+   }else prefetchPlates(['surround','returnPlate','pegBase','pegCap','chain','hanging']);
+  }
   art=leafMotion(c,i);const canvas=el('mechanism');
   stop=timeline(motionTime[event],u=>{
    const v=returning?1-u:u;door.style.display=v<.965?'none':'block';
@@ -4234,7 +4312,7 @@ function swingBay(c,i,on,commit){
  }
  passage={kind:name,cancel:()=>finish(true)};surface.inert=true;surface.dataset.swing=String(index);
  if(minimalMotion.matches){foley(name);finish();return}
- Promise.all([ensureForged(),bay.ready]).then(([parts,images])=>{
+ Promise.all([ensureVitrineParts(index),bay.ready]).then(([parts,images])=>{
   if(done)return;foley(name,'hardware',1,index?.969:1);
   if(!parts||!images){finish();return}
   art=hingedGlass(c,i);
@@ -4337,9 +4415,17 @@ function crossThreshold(i,returning=false){
   doneFocus();
  }
  passage={kind:name,cancel:()=>finish(true)};fly(0);
- const decode=[field.decode().catch(()=>{})];decode.push(...Array.from(next.querySelectorAll('img'),pic=>pic.decode().catch(()=>{})));
- if(!returning&&activeSection?.ready)decode.push(activeSection.ready);
- Promise.all(decode).then(()=>{if(!dead)stop=timeline(i===0?(returning?1720:1960):motionTime[name],fly,finish)});
+ const decode=[field.decode().catch(()=>{})];
+ const primaryImg=next.querySelector(':scope > img, .libraryBay > img, .tapeStage > img');
+ if(primaryImg)decode.push(primaryImg.decode().catch(()=>{}));
+ if(returning||figure){
+  for(const pic of next.querySelectorAll('img:not([loading="lazy"]):not([data-network])')){
+   if(pic!==primaryImg&&pic!==field)decode.push(pic.decode().catch(()=>{}));
+  }
+ }else if(activeSection?.ready){
+  decode.push(activeSection.ready);
+ }
+ Promise.race([Promise.all(decode),new Promise(r=>setTimeout(r,280))]).then(()=>{if(!dead)stop=timeline(i===0?(returning?1720:1960):motionTime[name],fly,finish)});
 }
 
 // Six panes. The pair of vertical doors do not share state with one another or with the shelves.
@@ -4374,12 +4460,15 @@ function cabinet(c,restore,comingBack=-1){
   },'row'+i);buttons.push(btn);btn.classList.add(i<4?'tier':'vitrine');btn.style.setProperty('--pull',100*(end-y-62)/(end-y)+'%');
   // The retracted pull, not the full lintel or another door, is the close target.
   // Smart idle/hover prefetch so clicking Academic, ACG, or vitrines feels instant without starving initial paint!
-  if(i>=4){const prime=()=>{ensureForged();primeCase(i-4)};btn.addEventListener('pointerenter',prime,{once:true});btn.addEventListener('focus',prime,{once:true})}
+  if(i>=4){const prime=()=>{ensureVitrineParts(i-4);primeCase(i-4)};btn.addEventListener('pointerenter',prime,{once:true});btn.addEventListener('focus',prime,{once:true})}
   else{
    const warm=()=>{
-    ensureForged();
-    if(i===0)prefetchPlates(['study','edges','returnPlate','peg','brassKey','surround']);
-    else if(i===1)prefetchPlates(['shelf','machine','face0','cardBody','jewel0','returnPlate','peg','brassKey','surround']);
+    ensureDoorParts(i);
+    if(i===0)prefetchPlates(['study','surround','edges','returnPlate','pegBase','pegCap','chain','hanging']);
+    else if(i===1){
+     prefetchPlates(['shelf','surround','machine','ledge','trim0','trim1','corner0','corner1','cheek','socket20','selector20','pointer20','returnPlate','pegBase','pegCap','chain','hanging']);
+     if(typeof prefetchAcgFace==='function')prefetchAcgFace(shelfMod(shelfPrefs.turn));
+    }else prefetchPlates(['surround','returnPlate','pegBase','pegCap','chain','hanging']);
    };
    btn.addEventListener('pointerenter',warm,{once:true});btn.addEventListener('focus',warm,{once:true});
   }
@@ -4397,37 +4486,104 @@ const logbook={"rect": [930, 410, 974, 650], "frames": [[424, 406, 408, 231], [4
 let activeJournal=null,folioImages=null,folioLoader=null;
 function stopJournal(){activeJournal?.dispose();activeJournal=null}
 
-// Throttled folio preloader: never fires 97 concurrent requests on initial homepage load!
-// Loads folio0 immediately (closed book), prioritizes folio96 (open spread) on first demand,
-// and streams folio1..95 in gentle batches of 6.
-function ensureFolios(urgent=false){
- if(folioImages)return Promise.resolve(folioImages);
+// Two-stage throttled folio preloader:
+// 1. Keyframes (17 evenly-spaced poses: 0, 6, 12, ..., 96) warm gently during the opening intro (~340 KB total).
+// 2. Remaining 80 intermediate frames stream on demand and pause automatically whenever leaving home or in camera transit.
+let folioKeyframesDone=false,folioKeyPromise=null;
+const folioListeners=new Set();
+function getFolioPool(){
+ if(folioImages)return folioImages;
  if(!folioLoader){
-  const total=logbook.frames.length,arr=new Array(total);
-  let loadedCount=0;
-  const decodeOne=i=>loadPlate('folio'+i).then(im=>globalThis.createImageBitmap?createImageBitmap(im).catch(()=>im):im).then(bmp=>{arr[i]=bmp;loadedCount++}).catch(()=>{});
-  const order=[0,total-1];
-  for(let step=16;step>=1;step=Math.floor(step/2)){
-   for(let i=step;i<total-1;i+=step)if(!order.includes(i))order.push(i);
+  const total=logbook.frames.length,steps=total-1,arr=new Array(total);
+  const keyOrder=[0,steps];
+  for(const step of [48,24,12,6]){
+   for(let i=step;i<steps;i+=step)if(!keyOrder.includes(i))keyOrder.push(i);
   }
-  for(let i=1;i<total-1;i++)if(!order.includes(i))order.push(i);
-  let cursor=0;
-  const runQueue=async()=>{
-   const workers=Array.from({length:6},async()=>{
-    while(cursor<order.length){
-     const idx=order[cursor++];
-     if(!arr[idx])await decodeOne(idx);
+  const restOrder=[];
+  for(const step of [3,1]){
+   for(let i=step;i<steps;i+=step)if(!keyOrder.includes(i)&&!restOrder.includes(i))restOrder.push(i);
+  }
+  folioLoader={arr,keyOrder,restOrder,keyCursor:0,restCursor:0,fullPromise:null};
+ }
+ return folioLoader.arr;
+}
+function notifyFolioListeners(){for(const fn of folioListeners)try{fn()}catch{}}
+async function waitFolioYield(urgent){
+ while(!urgent&&(current!=='home'||passage)){
+  await new Promise(r=>setTimeout(r,220));
+ }
+}
+async function decodeFolioIndex(arr,idx){
+ if(arr[idx])return arr[idx];
+ try{
+  const im=await loadPlate('folio'+idx);
+  const bmp=globalThis.createImageBitmap?await createImageBitmap(im).catch(()=>im):im;
+  arr[idx]=bmp;
+  notifyFolioListeners();
+  return bmp;
+ }catch{return null}
+}
+function ensureFolioKeyframes(urgent=false){
+ if(folioImages||folioKeyframesDone)return Promise.resolve(getFolioPool());
+ getFolioPool();
+ if(!folioKeyPromise){
+  const st=folioLoader;
+  folioKeyPromise=(async()=>{
+   const workers=Array.from({length:2},async()=>{
+    while(st.keyCursor<st.keyOrder.length){
+     await waitFolioYield(urgent);
+     const idx=st.keyOrder[st.keyCursor++];
+     if(!st.arr[idx])await decodeFolioIndex(st.arr,idx);
     }
    });
    await Promise.all(workers);
-   folioImages=arr;
-   return arr;
-  };
-  folioLoader={arr,promise:runQueue()};
+   folioKeyframesDone=true;
+   return st.arr;
+  })();
  }
- return urgent?folioLoader.promise:folioLoader.promise;
+ return folioKeyPromise;
+}
+function warmFolioKeyframes(){return ensureFolioKeyframes(false)}
+function ensureFolios(urgent=false){
+ if(folioImages)return Promise.resolve(folioImages);
+ getFolioPool();
+ const st=folioLoader;
+ if(!st.fullPromise){
+  st.fullPromise=(async()=>{
+   await ensureFolioKeyframes(urgent);
+   const workers=Array.from({length:3},async()=>{
+    while(st.restCursor<st.restOrder.length){
+     await waitFolioYield(urgent);
+     const idx=st.restOrder[st.restCursor++];
+     if(!st.arr[idx])await decodeFolioIndex(st.arr,idx);
+    }
+   });
+   await Promise.all(workers);
+   folioImages=st.arr;
+   return st.arr;
+  })();
+ }
+ return st.fullPromise;
 }
 function getPartialFolios(){return folioImages||folioLoader?.arr||null}
+// Monotonic nearest-decoded frame selector: ALWAYS returns an index k whose bitmap is decoded so
+// pool[k] is strictly drawn at frames[k] — completely preventing mismatched-offset hover jumps!
+function pickFolioFrame(pool,target,prevIdx,opening){
+ if(!pool)return -1;
+ if(pool[target])return target;
+ if(opening){
+  const lo=prevIdx>=0?prevIdx:0;
+  for(let k=target-1;k>=lo;k--)if(pool[k])return k;
+  if(prevIdx>=0&&pool[prevIdx])return prevIdx;
+  for(let k=target+1;k<pool.length;k++)if(pool[k])return k;
+ }else{
+  const hi=prevIdx>=0?prevIdx:pool.length-1;
+  for(let k=target+1;k<=hi;k++)if(pool[k])return k;
+  if(prevIdx>=0&&pool[prevIdx])return prevIdx;
+  for(let k=target-1;k>=0;k--)if(pool[k])return k;
+ }
+ return -1;
+}
 
 // Map the four paper corners, not bounding boxes. The hinge stays in place while
 // looking down onto the desk. Coordinates here use the 1920 px master plane.
@@ -4528,7 +4684,7 @@ function buildVisitDom(stats,loading,offline){
  g3.append(subAcg);wrap.append(g3);
 
  const foot=document.createElement('div');foot.className='visitFootNote';
- foot.textContent=loading?'正在实时同步访问记录…':offline?'当前网络未连接统计网关（短时刷新自动去重计数）':'实时统计 · 同访客 30 分钟内重复刷新不重复计数';
+ foot.textContent=loading?'正在实时同步访问记录…':offline?(stats?'离线缓存 · 当前网络暂未连接实时统计服务':'当前网络暂未连接实时统计服务'):'实时统计 · 同访客 30 分钟内重复刷新不重复计数';
  wrap.append(foot);
  return wrap;
 }
@@ -4593,15 +4749,24 @@ function mountJournal(c){
    images=arr;prev=-1;paint();
   });
  }
- // Warm ONLY the open spread (folio96, ~35 KB) on idle; stream intermediate hover frames (1..95) on demand!
- idleWarmTimer=setTimeout(()=>{if(!disposed&&btn.isConnected)prefetchPlates(['folio'+steps,'reader'])},1900);
+ // Warm the 17 keyframes gently right after homepage image paints (during the 1.5s opening intro),
+ // and prefetch reader spread once idle so hovering & opening Logbook is silky smooth with zero jump!
+ idleWarmTimer=setTimeout(()=>{if(!disposed&&btn.isConnected){warmFolioKeyframes();prefetchPlates(['reader'])}},1850);
 
  function paint(){
   const pool=images||getPartialFolios();
-  const i=Math.round(f*steps);if(i===prev||!pool)return;
-  const bmp=pool[i]||(i===steps?pool[steps]:pool[0]);if(!bmp)return;
-  const [fx,fy]=frames[i];ctx.clearRect(0,0,w,h);ctx.drawImage(bmp,fx,fy);closed.style.display='none';prev=i;page.dataset.frame=i;
+  if(!pool)return;
+  const target=Math.round(f*steps);
+  const k=pickFolioFrame(pool,target,prev,dir===1);
+  if(k<0||k===prev)return;
+  const bmp=pool[k];if(!bmp)return;
+  const [fx,fy]=frames[k];ctx.clearRect(0,0,w,h);ctx.drawImage(bmp,fx,fy);closed.style.display='none';prev=k;page.dataset.frame=k;
  }
+ const onFolioChunk=()=>{
+  if(disposed||!btn.isConnected)return;
+  if((dir===1&&prev<steps)||(dir===0&&prev>0))paint();
+ };
+ folioListeners.add(onFolioChunk);
  function animate(now){
   request=0;if(disposed)return;last??=now;
   const dt=Math.min(48,Math.max(0,now-last))/(duration*(dir?held?.76:1:.88));last=now;
@@ -4784,7 +4949,7 @@ function mountJournal(c){
  btn.onpointerleave=()=>{if(!held){clearTimeout(leaveTimer);leaveTimer=setTimeout(()=>{if(!held&&!btn.matches(':hover'))turn(0)},90)}};
  btn.onfocus=()=>{wakeFolios();if(!held&&btn.matches(':focus-visible'))turn(1)};
  btn.onblur=()=>{if(!held&&!btn.matches(':hover'))turn(0)};
- activeJournal={cancel(){if(dst){go(0);return true}if(!dir)return false;turn(0);return true},dispose(){disposed=true;clearTimeout(leaveTimer);clearTimeout(idleWarmTimer);readerKeyScope?.abort();cancelAnimationFrame(zoom);cancelAnimationFrame(request);view.style.overflow='';if(passage?.kind==='journal')passage=null}};
+ activeJournal={cancel(){if(dst){go(0);return true}if(!dir)return false;turn(0);return true},dispose(){disposed=true;folioListeners.delete(onFolioChunk);clearTimeout(leaveTimer);clearTimeout(idleWarmTimer);readerKeyScope?.abort();cancelAnimationFrame(zoom);cancelAnimationFrame(request);view.style.overflow='';if(passage?.kind==='journal')passage=null}};
  // Paint closed book immediately if already cached
  if(folioImages){images=folioImages;paint()}
 }
@@ -5129,11 +5294,18 @@ const referenceSearch=(()=>{
   }
   return pack
  }
- // Direct Douban suggest (via Plan B Cloudflare Worker when deployed, or direct fallback).
+ // Direct Douban suggest (via Plan B Cloudflare Worker when deployed & reachable, else skip fast).
  async function douban(i,term,signal){
   const kind=i===1?'book':'movie',wp=typeof workerEndpoint==='function'?workerEndpoint():'';
+  if(wp&&typeof workerReachable==='function'&&!workerReachable(60000))return [];
   const url=wp?`${wp.replace(/\/$/,'')}/api/douban?type=${kind}&q=${encodeURIComponent(term)}`:`https://${kind}.douban.com/j/subject_suggest?q=`+encodeURIComponent(term);
-  const r=await json(url,signal);
+  let r;
+  try{
+   const dc=new AbortController(),rel=()=>dc.abort(),dt=setTimeout(rel,wp?3000:6000);
+   signal.addEventListener('abort',rel,{once:true});
+   try{r=await json(url,dc.signal);if(wp&&typeof markWorkerUp==='function')markWorkerUp()}
+   finally{clearTimeout(dt);signal.removeEventListener('abort',rel)}
+  }catch{if(wp&&typeof markWorkerDown==='function')markWorkerDown();return []}
   const pack=[];
   for(const row of Array.isArray(r)?r:[]){
    const link=doubanURL(row.url,i),idMatch=/\/subject\/(\d+)\//.exec(link);if(!link||!idMatch)continue;
@@ -5440,15 +5612,26 @@ function parseLibrary(text){
 // Shelf order, reading data and the four independent indices are not coupled to DOM order.
 const posterIndex={"0-26837952":["ka:12325","no-game-no-life-zero","https://www.themoviedb.org/movie/445030"],"0-37134598":["ka:49372","you-and-i-are-polar-opposites","https://kitsu.app/anime/49372"],"0-26805209":["ka:12230","violet-evergarden","https://kitsu.app/anime/12230"],"0-4925398":["ka:5646","steins-gate","https://kitsu.app/anime/5646"],"0-26355355":["ka:10788","steins-gate-0","https://kitsu.app/anime/10788"],"0-6844861":["ka:6539","steins-gate-movie-load-region-of-deja-vu","https://kitsu.app/anime/6539"],"0-1460915":["ka:181","samurai-champloo","https://kitsu.app/anime/181"],"0-3184594":["ka:3532","toradora","https://kitsu.app/anime/3532"],"0-1424406":["ka:1","cowboy-bebop","https://kitsu.app/anime/1"],"0-1307031":["ka:2","cowboy-bebop-the-movie","https://kitsu.app/anime/2"],"0-1291936":["ka:25","ghost-in-the-shell","https://kitsu.app/anime/25"],"0-1433342":["ka:100","fullmetal-alchemist","https://kitsu.app/anime/100"],"0-3430169":["ka:3936","fullmetal-alchemist-brotherhood","https://kitsu.app/anime/3936"],"0-27080656":["ka:13602","promare","https://kitsu.app/anime/13602"],"0-24883272":["ka:7880","no-game-no-life","https://www.themoviedb.org/tv/60808"],"0-4291876":["ka:4696","durarara","https://kitsu.app/anime/4696"],"0-25846907":["ka:8314","durarara-x2","https://kitsu.app/anime/8314"],"0-26087257":["ka:9726","durarara-x2-the-second-arc","https://kitsu.app/anime/9726"],"0-26087258":["ka:9725","durarara-x2-the-third-arc","https://kitsu.app/anime/9725"],"0-1457573":["ka:21","neon-genesis-evangelion","https://kitsu.app/anime/21"],"0-1308892":["ka:23","neon-genesis-evangelion-the-end-of-evangelion","https://kitsu.app/anime/23"],"0-10428501":["ka:3252","evangelion-3-0-plus-1-0-thrice-upon-a-time","https://kitsu.app/anime/3252"],"0-26801048":["ka:12127","the-disastrous-life-of-saiki-k","https://kitsu.app/anime/12127"],"0-26946411":["ka:13477","the-disastrous-life-of-saiki-k-2nd-season","https://kitsu.app/anime/13477"],"0-33379430":["ka:42623","the-disastrous-life-of-saiki-k-reawakened","https://kitsu.app/anime/42623"],"0-30258226":["ka:41940","the-disastrous-life-of-saiki-k-3","https://www.themoviedb.org/movie/1530286"],"0-4845425":["ka:5497","panty-and-stocking-with-garterbelt","https://kitsu.app/anime/5497"],"0-35964258":["ka:46227","new-panty-and-stocking-with-garterbelt","https://kitsu.app/anime/46227"],"0-30241099":["ka:41373","kaguya-sama-love-is-war","https://kitsu.app/anime/41373"],"0-33379634":["ka:42632","kaguya-sama-love-is-war-2","https://kitsu.app/anime/42632"],"0-35234382":["ka:43691","kaguya-sama-love-is-war-ultra-romantic","https://www.themoviedb.org/tv/83121/season/3"],"0-35952098":["ka:46206","kaguya-sama-love-is-war-the-first-kiss-never-ends","https://kitsu.app/anime/46206"],"0-37406355":["ka:49998","kaguya-sama-love-is-war-the-stairway-to-adulthood","https://kitsu.app/anime/49998"],"0-36352095":["ka:47291","bang-dream-its-mygo","https://kitsu.app/anime/47291"],"0-30433417":["ka:42117","in-spectre","https://kitsu.app/anime/42117"],"0-26727250":["ka:11818","space-patrol-luluco","https://kitsu.app/anime/11818"],"0-25937951":["ka:8636","magic-kaito-1412","https://kitsu.app/anime/8636"],"0-35712986":["ka:45651","pop-team-epic-2nd-season","https://kitsu.app/anime/45651"],"0-27011483":["ka:13319","pop-team-epic","https://www.themoviedb.org/tv/76139"],"0-1980740":["ka:605","akagi","https://kitsu.app/anime/605"],"0-27087641":["ka:13661","the-ryuos-work-is-never-done","https://kitsu.app/anime/13661"],"1-3135677":["km:906","寄生獣","https://kitsu.app/manga/906"],"0-36317418":["ka:47185","gushing-over-magical-girls","https://www.themoviedb.org/tv/236338"],"0-34892096":["ka:47620","wo-de-san-ti-zhang-beihai-zhuan","https://kitsu.app/anime/47620"],"0-26683290":["ka:11614","your-name","https://kitsu.app/anime/11614"],"0-30402296":["ka:42028","weathering-with-you","https://kitsu.app/anime/42028"],"0-26746533":["ka:11914","eromanga-sensei","https://www.themoviedb.org/tv/70878"],"0-6869376":["ka:6589","sword-art-online","https://kitsu.app/anime/6589"],"0-26844127":["ka:12497","gabriel-dropout","https://kitsu.app/anime/12497"],"0-27080657":["ka:13600","darling-in-the-franxx","https://kitsu.app/anime/13600"],"0-2131459":["im:tt0910970","WALL·E","https://www.imdb.com/title/tt0910970/"],"0-25662329":["im:tt2948356","Zootopia","https://www.imdb.com/title/tt2948356/"],"0-20495023":["im:tt2380307","Coco","https://www.imdb.com/title/tt2380307/"],"0-11026735":["im:tt2245084","Big Hero 6","https://www.imdb.com/title/tt2245084/"],"0-26708698":["ka:11751","havent-you-heard-im-sakamoto","https://kitsu.app/anime/11751"],"0-6518736":["ka:6349","guilty-crown","https://kitsu.app/anime/6349"],"0-26946600":["ka:13470","kabaneri-of-the-iron-fortress-movie-the-battle-of-unato","https://kitsu.app/anime/13470"],"0-30490226":["ka:42322","toilet-bound-hanako-kun","https://kitsu.app/anime/42322"],"0-26282460":["ka:10067","himouto-umaru-chan","https://kitsu.app/anime/10067"],"0-27015988":["ka:13489","himouto-umaru-chan-r","https://kitsu.app/anime/13489"],"0-26899726":["ka:12243","miss-kobayashis-dragon-maid","https://kitsu.app/anime/12243"],"0-26339248":["ka:10740","one-punch-man","https://kitsu.app/anime/10740"],"0-26882339":["ka:12566","one-punch-man-2","https://kitsu.app/anime/12566"],"0-11226092":["ka:7160","love-chunibyo-and-other-delusions","https://kitsu.app/anime/7160"],"0-24532217":["ka:7705","love-chunibyo-and-other-delusions-heart-throb","https://kitsu.app/anime/7705"],"0-26925611":["ka:41504","the-boy-and-the-heron","https://kitsu.app/anime/41504"],"0-1297359":["ka:142","princess-mononoke","https://kitsu.app/anime/142"],"0-1308807":["ka:395","howls-moving-castle","https://kitsu.app/anime/395"],"0-30208010":["ka:42313","detective-conan-movie-23-the-fist-of-blue-sapphire","https://kitsu.app/anime/42313"],"0-35873969":["ka:47435","detective-conan-movie-26-black-iron-submarine","https://kitsu.app/anime/47435"],"0-36190889":["ka:46874","spy-x-family-movie-code-white","https://kitsu.app/anime/46874"],"0-35258427":["ka:45398","spy-x-family","https://kitsu.app/anime/45398"],"0-27624762":["ka:42503","scissor-seven","https://www.themoviedb.org/tv/79141"],"3-1889243":["im:tt0816692","Interstellar","https://www.imdb.com/title/tt0816692/"],"3-3742360":["im:tt1533117","Let the Bullets Fly","https://www.imdb.com/title/tt1533117/"],"3-1292224":["im:tt0073486","One Flew Over the Cuckoo's Nest","https://www.imdb.com/title/tt0073486/"],"3-1292225":["im:tt0081505","The Shining","https://www.imdb.com/title/tt0081505/"],"3-1895120":["im:tt0455760","Dead Silence","https://www.imdb.com/title/tt0455760/"],"3-36208094":["im:tt28258332","Article 20","https://www.imdb.com/title/tt28258332/"],"3-27140017":["tv:75701:0","非自然死亡","https://www.themoviedb.org/tv/75701"],"3-1292052":["im:tt0111161","The Shawshank Redemption","https://www.imdb.com/title/tt0111161/"],"3-1295644":["im:tt0110413","Léon: The Professional","https://www.imdb.com/title/tt0110413/"],"3-1292064":["im:tt0120382","The Truman Show","https://www.imdb.com/title/tt0120382/"],"3-30466931":["im:tt9738784","Persian Lessons","https://www.imdb.com/title/tt9738784/"],"3-1292063":["im:tt0118799","Life Is Beautiful","https://www.imdb.com/title/tt0118799/"],"3-1292720":["im:tt0109830","Forrest Gump","https://www.imdb.com/title/tt0109830/"],"3-3793023":["im:tt1187043","3 Idiots","https://www.imdb.com/title/tt1187043/"],"3-26387939":["im:tt5074352","Dangal","https://www.imdb.com/title/tt5074352/"],"3-25838463":["im:tt2120120","Pixels","https://www.imdb.com/title/tt2120120/"],"3-1291543":["im:tt0373074","Kung Fu Hustle","https://www.imdb.com/title/tt0373074/"],"3-1297747":["im:tt0286112","Shaolin Soccer","https://www.imdb.com/title/tt0286112/"],"3-36151692":["im:tt29319990","The Pig, the Snake and the Pigeon","https://www.imdb.com/title/tt29319990/"],"3-35725869":["im:tt27922369","Johnny Keep Walking!","https://www.imdb.com/title/tt27922369/"],"3-3168101":["im:tt1270797","Venom","https://www.imdb.com/title/tt1270797/"],"3-1293088":["im:tt0099785","Home Alone","https://www.imdb.com/title/tt0099785/"],"0-35234383":["ka:43731","kaguya-sama-love-is-war-ova","https://kitsu.app/anime/43731"],"0-34895145":["ka:42765","jujutsu-kaisen","https://kitsu.app/anime/42765"],"0-35765350":["ka:45857","jujutsu-kaisen-season-2","https://kitsu.app/anime/45857"],"0-36714178":["ka:48363","jujutsu-kaisen-the-culling-game","https://kitsu.app/anime/48363"],"0-35414623":["ka:44212","jujutsu-kaisen-0-the-movie","https://kitsu.app/anime/44212"],"0-3584929":["ka:1801","tengen-toppa-gurren-lagann","https://kitsu.app/anime/1801"],"0-3217118":["ka:3471","gurren-lagann-movie-1-childhoods-end","https://kitsu.app/anime/3471"],"0-3727748":["ka:3689","tengen-toppa-gurren-lagann-lagann-hen","https://kitsu.app/anime/3689"],"0-30210221":["ka:41370","demon-slayer-kimetsu-no-yaiba","https://kitsu.app/anime/41370"],"0-6748086":["ka:6448","hunter-x-hunter-2011","https://kitsu.app/anime/6448"],"0-1460922":["ka:116","hunter-x-hunter-ova","https://kitsu.app/anime/116"],"0-1460932":["ka:244","bleach","https://kitsu.app/anime/244"],"0-36765646":["ka:48541","look-back","https://kitsu.app/anime/48541"],"0-36171155":["ka:48269","dandadan","https://kitsu.app/anime/48269"],"0-37168697":["ka:49425","dandadan-2nd-season","https://kitsu.app/anime/49425"],"0-24532162":["ka:7712","kill-la-kill","https://kitsu.app/anime/7712"],"0-35417872":["ka:44773","uncle-from-another-world","https://kitsu.app/anime/44773"],"0-36638192":["ka:48312","makeine-too-many-losing-heroines","https://kitsu.app/anime/48312"],"0-35758408":["ka:47356","girls-band-cry","https://kitsu.app/anime/47356"],"0-35366293":["ka:44196","bocchi-the-rock","https://www.themoviedb.org/tv/119100"],"0-35437623":["ka:44382","my-dress-up-darling","https://www.themoviedb.org/tv/123249"],"0-36053752":["ka:46492","my-dress-up-darling-season-2","https://kitsu.app/anime/46492"],"0-6894811":["ka:6616","daily-lives-of-high-school-boys","https://kitsu.app/anime/6616"],"0-30446496":["ka:42221","wasteful-days-of-high-school-girls","https://kitsu.app/anime/42221"],"0-35351365":["ka:44032","summer-time-rendering","https://kitsu.app/anime/44032"],"0-34456027":["ka:42436","id-invaded","https://kitsu.app/anime/42436"],"0-30395914":["ka:41361","wu-shan-wu-xing","https://kitsu.app/anime/41361"],"0-10001418":["ka:6686","hyouka","https://kitsu.app/anime/6686"],"0-4848701":["ka:6062","nichijou-my-ordinary-life","https://kitsu.app/anime/6062"],"0-34867999":["ka:42627","wandering-witch-the-journey-of-elaina","https://kitsu.app/anime/42627"],"0-10581328":["ka:7023","the-pet-girl-of-sakurasou","https://kitsu.app/anime/7023"],"0-30249248":["ka:41403","wataten-an-angel-flew-down-to-me","https://kitsu.app/anime/41403"],"0-25851655":["ka:8403","your-lie-in-april","https://kitsu.app/anime/8403"],"0-25850625":["ka:8406","saekano-how-to-raise-a-boring-girlfriend","https://kitsu.app/anime/8406"],"0-35417836":["ka:44210","akebis-sailor-uniform","https://kitsu.app/anime/44210"],"0-21371652":["ka:7711","non-non-biyori","https://kitsu.app/anime/7711"],"0-25861694":["ka:8410","non-non-biyori-repeat","https://kitsu.app/anime/8410"],"0-33443015":["ka:42349","non-non-biyori-nonstop","https://kitsu.app/anime/42349"],"0-35205803":["ka:43545","horimiya","https://kitsu.app/anime/43545"],"0-35427522":["ka:44501","sonny-boy","https://kitsu.app/anime/44501"],"0-35679677":["ka:45520","skip-and-loafer","https://kitsu.app/anime/45520"],"0-26826078":["ka:12272","little-witch-academia-tv","https://kitsu.app/anime/12272"],"0-27081136":["ka:13597","girls-last-tour","https://kitsu.app/anime/13597"],"0-27107139":["ka:13950","hakumei-and-mikochi","https://kitsu.app/anime/13950"],"0-35351825":["ka:44035","the-duke-of-death-and-his-maid","https://kitsu.app/anime/44035"],"0-34777842":["ka:42467","zombie-land-saga-revenge","https://kitsu.app/anime/42467"],"0-1291560":["ka:482","my-neighbor-totoro","https://kitsu.app/anime/482"],"0-1291561":["ka:176","spirited-away","https://kitsu.app/anime/176"],"0-1307811":["ka:471","kikis-delivery-service","https://kitsu.app/anime/471"],"0-1297052":["ka:540","whisper-of-the-heart","https://kitsu.app/anime/540"],"0-1291583":["ka:472","laputa-castle-in-the-sky","https://kitsu.app/anime/472"],"0-1291838":["ka:380","porco-rosso","https://kitsu.app/anime/380"],"0-2277181":["ka:1962","clannad","https://kitsu.app/anime/1962"],"0-3230813":["ka:3505","clannad-after-story","https://kitsu.app/anime/3505"],"0-11498785":["ka:7158","jojos-bizarre-adventure-2012","https://kitsu.app/anime/7158"],"0-25984031":["ka:8739","jojos-bizarre-adventure-stardust-crusaders-battle-in-egypt","https://kitsu.app/anime/8739"],"0-23774708":["ka:8063","jojos-bizarre-adventure-stardust-crusaders","https://kitsu.app/anime/8063"],"0-26650051":["ka:11459","jojos-bizarre-adventure-diamond-is-unbreakable","https://kitsu.app/anime/11459"],"0-27666505":["ka:41410","jojos-bizarre-adventure-golden-wind","https://kitsu.app/anime/41410"],"0-34605404":["ka:44294","jojos-bizarre-adventure-stone-ocean","https://kitsu.app/anime/44294"],"0-36449242":["ka:49847","jojos-bizarre-adventure-steel-ball-run-1st-stage","https://www.themoviedb.org/tv/45790/season/6"],"0-26596140":["ka:11339","bungo-stray-dogs","https://kitsu.app/anime/11339"],"0-5349275":["ka:5853","puella-magi-madoka-magica","https://kitsu.app/anime/5853"],"0-1782006":["ka:199","dragon-ball","https://kitsu.app/anime/199"],"0-4006490":["ka:720","dragon-ball-z","https://kitsu.app/anime/720"],"0-3681349":["ka:4240","k-on","https://kitsu.app/anime/4240"],"0-1464448":["ka:224","inuyasha","https://kitsu.app/anime/224"],"0-2057171":["ka:818","gintama","https://kitsu.app/anime/818"],"0-4888015":["ka:5971","gintama-2011","https://kitsu.app/anime/5971"],"0-26287119":["ka:10083","gintama-2015","https://kitsu.app/anime/10083"],"0-5416070":["ka:6028","fate-zero","https://kitsu.app/anime/6028"],"0-1439579":["ka:696","detective-conan-the-time-bombed-skyscraper","https://kitsu.app/anime/696"],"0-2357707":["ka:1220","detective-conan-crossroad-in-the-ancient-capital","https://kitsu.app/anime/1220"],"0-2279152":["ka:698","detective-conan-movie-3-the-last-magician-of-the-century","https://kitsu.app/anime/698"],"0-2357701":["ka:1217","detective-conan-movie-4-captured-in-her-eyes","https://kitsu.app/anime/1217"],"0-2357699":["ka:697","detective-conan-the-fourteenth-target","https://kitsu.app/anime/697"],"0-1827955":["ka:1352","detective-conan-the-private-eyes-requiem","https://kitsu.app/anime/1352"],"0-1463371":["ka:210","detective-conan","https://kitsu.app/anime/210"],"0-2043155":["ka:1415","code-geass-lelouch-of-the-rebellion","https://kitsu.app/anime/1415"],"3-1305487":["im:tt0264464","Catch Me If You Can","https://www.imdb.com/title/tt0264464/"],"3-3541415":["im:tt1375666","Inception","https://www.imdb.com/title/tt1375666/"],"3-1291839":["im:tt0083658","Blade Runner","https://www.imdb.com/title/tt0083658/"],"3-3016187":["tv:1399:1","权力的游戏 第一季","https://www.themoviedb.org/tv/1399/season/1"],"0-26328122":["ka:10464","relife","https://kitsu.app/anime/10464"],"0-27028592":["ka:13502","relife-kanketsu-hen","https://kitsu.app/anime/13502"],"0-26974053":["ka:13258","tsuredure-children","https://kitsu.app/anime/13258"],"0-30206427":["ka:41240","bloom-into-you","https://kitsu.app/anime/41240"],"0-30227466":["ka:41309","if-my-favorite-pop-idol-made-it-to-the-budokan-i-would-die","https://kitsu.app/anime/41309"],"0-37054059":["ka:49216","city-the-animation","https://kitsu.app/anime/49216"],"0-37040149":["ka:49210","ruri-rocks","https://kitsu.app/anime/49210"],"0-27596991":["ka:41165","dropkick-on-my-devil","https://kitsu.app/anime/41165"],"0-3326764":["ka:2039","baccano","https://kitsu.app/anime/2039"],"0-27666506":["ka:14190","grand-blue","https://kitsu.app/anime/14190"],"0-36889950":["ka:49247","grand-blue-season-2","https://kitsu.app/anime/49247"],"0-25731203":["ka:8026","barakamon","https://kitsu.app/anime/8026"],"0-36464284":["ka:47682","fate-strange-fake","https://kitsu.app/anime/47682"],"0-37315819":["ka:49851","jaadugar-a-witch-in-mongolia","https://kitsu.app/anime/49851"],"1-36732730":["km:68544","氷の城壁","https://kitsu.app/manga/68544"],"0-37014543":["im:tt33175825","Attack on Titan: The Last Attack","https://www.imdb.com/title/tt33175825/"],"1-26641341":["km:30463","ぐらんぶる","https://kitsu.app/manga/30463"],"0-4195678":["ka:5122","the-tatami-galaxy","https://kitsu.app/anime/5122"],"0-26655965":["ka:11466","this-art-club-has-a-problem","https://kitsu.app/anime/11466"],"0-25899386":["ka:8646","blood-blockade-battlefront","https://kitsu.app/anime/8646"],"0-26924780":["ka:12770","blood-blockade-battlefront-and-beyond","https://kitsu.app/anime/12770"],"1-36908741":["km:63680","正反対な君と僕","https://kitsu.app/manga/63680"],"3-35811064":["im:tt34386754","Once Upon a Time in the Middle East","https://www.imdb.com/title/tt34386754/"],"0-33424345":["ka:42340","violet-evergarden-eternity-and-the-auto-memory-doll","https://kitsu.app/anime/42340"],"0-30179560":["ka:41450","violet-evergarden-movie","https://kitsu.app/anime/41450"],"0-26287800":["ka:10103","charlotte","https://kitsu.app/anime/10103"],"3-7065168":["tv:55582:1","孤独的美食家 第一季","https://www.themoviedb.org/tv/55582/season/1"],"0-27085551":["ka:13635","teasing-master-takagi-san","https://kitsu.app/anime/13635"],"3-11636402":["tv:55582:2","孤独的美食家 第二季","https://www.themoviedb.org/tv/55582/season/2"],"3-24700696":["tv:55582:3","孤独的美食家 第三季","https://www.themoviedb.org/tv/55582/season/3"]};
 const shelfMod=n=>(n%4+4)%4;
+function prefetchAcgFace(i){
+ const keys=['face'+i,'head'+i,i===2?'cardBody':'jewel'+i];
+ const hidden=new Set(savedShelf.hidden||[]);
+ const pool=i===2?[...builtInGames,...savedShelf.games]:[...savedShelf.extra,...iread];
+ let n=0;
+ for(const e of pool){
+  if(e.face!==i||hidden.has(e.id))continue;
+  if(imgs['art'+e.id]){keys.push('art'+e.id);if(++n>=12)break}
+ }
+ prefetchPlates(keys);
+}
 function archiveShelf(){
  const c=crop(view,'shelf','四面旋转收藏架。左侧悬挂的铜钥匙返回 Lab，右下角旋钮双向切换。'),root=c.div,base=element(root,'div','libraryBay');
  root.classList.add('readingRoom','archiveRoom');base.append(c.img);hangKey({...c,div:base},'shelf');
  const housing=positioned(element(base,'div','unitWindow'),240,57,1636,900),motor=element(housing,'div','liftStage'),rotor=element(motor,'div','revolver');
- const rotors=[],cards=[],rails=[],searchKeys=[],filterKeys=[],tabs=[],scopes=new AbortController(),prefs=shelfPrefs;
- let turn=prefs.turn,face=shelfMod(turn),disposed=false,busy=false,stop=null,closeOverlay=null,stopTurn=null,panelLife=null;
+ const rotors=[],cards=[],rails=[],searchKeys=[],filterKeys=[],tabs=[],drawn=[false,false,false,false],scopes=new AbortController(),prefs=shelfPrefs;
+ let turn=prefs.turn,face=shelfMod(turn),disposed=false,busy=false,stop=null,closeOverlay=null,stopTurn=null,panelLife=null,idleFaceTimer=0,idleFaceTimer2=0;
  const btn=(into,cls,copy,aria,fn)=>{const a=element(into,'button',cls);a.type='button';a.textContent=copy;a.setAttribute('aria-label',aria);a.onclick=fn;return a};
  const line=(into,cls,str,tag='div')=>{const n=element(into,tag,cls);n.textContent=str;return n};
- const image=(into,k,cls)=>{const m=new Image();m.src=imgs[k];m.className=cls;m.alt='';m.draggable=false;into.append(m);return m};
+ const image=(into,k,cls)=>{const m=new Image();m.decoding='async';m.src=imgs[k];m.className=cls;m.alt='';m.draggable=false;into.append(m);return m};
  function status(entry){const raw=savedShelf.marks[entry.id]?.state||entry.logs[0].state;return entry.face===2?normalizeGameState(raw):normalizeViewingState(raw)}
  function stateMatches(entry,filter){const s=status(entry);return filter==='全部'||s===filter}
  function list(i){
@@ -5483,6 +5666,7 @@ function archiveShelf(){
   return m;
  }
  function draw(i){
+  drawn[i]=true;
   const layer=cards[i];layer.replaceChildren();for(const bar of rails[i])bar.querySelectorAll('.plateText').forEach(n=>n.remove());
   const {pg,max,count,entries,plus}=info(i),tab=tabs[i],narrowed=prefs.query[i]||prefs.filter[i]!=='全部';
   for(const control of filterKeys[i])control.setAttribute('aria-pressed',String(control.dataset.filter===prefs.filter[i]));
@@ -5544,9 +5728,10 @@ function archiveShelf(){
  function rotate(dir=1,lead=0){
   if(busy||passage||closeOverlay||disposed)return;
   const from=turn,to=shelfMod(turn+dir),origin=document.activeElement;let finished=false;setBusy('rotating');
+  if(!drawn[to])draw(to);
   const settle=()=>{if(disposed||finished)return;finished=true;turn=from+dir;face=to;prefs.turn=turn;step(0,turn);updatePanel();setBusy('');stopTurn=null;(origin?.closest?.('.shelfDial')?origin:dial.pivots[dir<0?1:0]).focus({preventScroll:true})};
   stopTurn=()=>{stop?.();quiet('shelf');settle()};
-  getReady(rotors[to]).then(()=>{if(disposed||finished||!busy||turn!==from)return;
+  Promise.race([getReady(rotors[to]),new Promise(r=>setTimeout(r,260))]).then(()=>{if(disposed||finished||!busy||turn!==from)return;
    if(minimalMotion.matches){settle();return}foley('turntable','shelf',.46);stop=timeline(2500,p=>step(p,from,dir,lead),settle)
   });
  }
@@ -5557,7 +5742,7 @@ function archiveShelf(){
   function fog(v){layer.style.opacity=String(1-ease(v));layer.style.filter=`blur(${v*.66}cqw)`;layer.style.transform=`translateZ(0) scale(${1-v*.012})`}
   stopTurn=()=>{stop?.();change();clear()};
   if(minimalMotion.matches){change();clear();return}
-  const out=()=>{change();getReady(layer).then(()=>{if(disposed||settled||!busy)return;stop=timeline(448,v=>fog(1-v),clear)})};stop=timeline(325,fog,out);
+  const out=()=>{change();Promise.race([getReady(layer),new Promise(r=>setTimeout(r,240))]).then(()=>{if(disposed||settled||!busy)return;stop=timeline(448,v=>fog(1-v),clear)})};stop=timeline(325,fog,out);
  }
  function liveQuery(i,q){
   if(busy||passage||disposed||i!==face)return;
@@ -5929,18 +6114,27 @@ function addPanel(i,origin,initial='',preset='想看',edit=null,append=false){
   const tail=btn(tab,'metalControl leafTail','>>','末页',()=>amend(i,prefs.filter[i],prefs.query[i],Math.max(0,info(i).max-1)));
   tabs.push({home,prev,counter,next,tail})
  });
- for(let i=0;i<4;i++)draw(i);step(0,turn);setBusy('');
+ draw(face);step(0,turn);setBusy('');
+ // Lazily draw neighbor & opposite faces on idle so entering ACG loads 5x fewer images!
+ idleFaceTimer=setTimeout(()=>{
+  if(disposed)return;
+  for(const k of [(face+1)%4,(face+3)%4])if(!drawn[k])draw(k);
+ },1150);
+ idleFaceTimer2=setTimeout(()=>{
+  if(disposed)return;
+  const opp=(face+2)%4;if(!drawn[opp])draw(opp);
+ },2400);
  window.addEventListener('keydown',e=>{
   if(disposed||passage||e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
   if(closeOverlay){if(e.key==='Tab'){const a=Array.from(root.querySelectorAll('.mediaModal :is(button:not([disabled]),input,a,select,textarea,[tabindex="0"])')).filter(n=>n.offsetWidth&&n.offsetHeight);if(!a.length)return;const j=a.indexOf(document.activeElement);if((e.shiftKey&&j<=0)||(!e.shiftKey&&j===a.length-1)){e.preventDefault();a[e.shiftKey?a.length-1:0].focus()}}return}
   if(busy||e.repeat)return;
   if(document.activeElement?.matches?.('input,textarea,select'))return;
-  if(['ArrowLeft','ArrowRight','PageUp','PageDown'].includes(e.key)){e.preventDefault();page(['ArrowLeft','PageUp'].includes(e.key)?-1:1)}
+  if(['ArrowLeft','ArrowRight','PageUp','PageDown'].includes(e.key)){e.preventDefault();page(['ArrowLeft','ArrowUp'].includes(e.key)?-1:1)}
   if(['ArrowDown','ArrowUp'].includes(e.key)||e.key.toLowerCase()==='r'){e.preventDefault();rotate(e.key==='ArrowUp'||e.shiftKey?-1:1)}
   if(e.key==='End'||e.key==='Home'){e.preventDefault();amend(face,prefs.filter[face],prefs.query[face],e.key==='Home'?0:info(face).max-1)}
   if(e.key==='/'){e.preventDefault();searchKeys[face].focus({preventScroll:true});searchKeys[face].select()}
  },{signal:scopes.signal});
- activeSection={back(){if(closeOverlay){closeOverlay();return true}if(document.activeElement?.classList?.contains('shelfSearch')){document.activeElement.blur();return true}if(busy){stopTurn?.();return true}return false},dispose(){disposed=true;stop?.();scopes.abort();panelLife?.abort();quiet('shelf')},ready:getReady(base)};
+ activeSection={back(){if(closeOverlay){closeOverlay();return true}if(document.activeElement?.classList?.contains('shelfSearch')){document.activeElement.blur();return true}if(busy){stopTurn?.();return true}return false},dispose(){disposed=true;clearTimeout(idleFaceTimer);clearTimeout(idleFaceTimer2);stop?.();scopes.abort();panelLife?.abort();quiet('shelf')},ready:Promise.all([c.img.decode().catch(()=>{}),getReady(rotors[face])])};
 }
 
 
@@ -6677,8 +6871,8 @@ function mobileCrossThreshold(i,returning=false){
  }
  passage={kind:returning?'outward':'inward',cancel:finish};
  paint(0);
- const decodes=newEl?Array.from(newEl.querySelectorAll('img'),im=>im.decode().catch(()=>{})):[];
- Promise.race([Promise.all(decodes),new Promise(r=>setTimeout(r,260))]).then(()=>{
+ const decodes=newEl?Array.from(newEl.querySelectorAll('img:not([loading="lazy"]):not([data-network])'),im=>im.decode().catch(()=>{})):[];
+ Promise.race([Promise.all(decodes),new Promise(r=>setTimeout(r,240))]).then(()=>{
   if(!dead)stop=timeline(dur,paint,finish);
  });
 }
@@ -6797,7 +6991,7 @@ function mobileSwingVitrine(st,i,on,commit){
  }
  passage={kind:name,cancel:()=>finish(true)};
  if(minimalMotion.matches){foley(name);finish();return}
- Promise.all([ensureForged(),bay.ready]).then(([parts,images])=>{
+ Promise.all([ensureVitrineParts(index),bay.ready]).then(([parts,images])=>{
   if(done)return;foley(name,'hardware',1,index?.969:1);
   if(!parts||!images){finish();return}
   st.shell.classList.add('isOpen');
@@ -6899,12 +7093,14 @@ function mobileHome(restore=false,comingBack=-1){
  const dImg=new Image();dImg.src=imgs.home;dImg.alt='胡桃木实验台桌面';dImg.draggable=false;deskSurface.append(dImg);
  mountMobileDeskJournal(deskBox,room);
 
+ termCrop.img.decode().then(()=>{if(current==='home'&&typeof warmFolioKeyframes==='function')warmFolioKeyframes()}).catch(()=>{});
  setTimeout(()=>{
   if(current==='home'){
+   if(typeof warmFoley==='function')warmFoley();
    ensureForged();
-   prefetchPlates(['reader','study','edges','returnPlate','pegBase','pegCap','chain','hanging','folio'+logbook.steps]);
+   prefetchPlates(['reader','study','edges','returnPlate','pegBase','pegCap','chain','hanging']);
   }
- },600);
+ },1450);
 }
 
 // Real 97-frame Logbook on Extended Walnut Desk + True Zoom-In / Zoom-Out Transition (Items 8, 9, 10)
@@ -6934,15 +7130,19 @@ function mountMobileDeskJournal(deskBox,homeRoom){
  btn.style.cssText='left:10%;top:18%;width:80%;height:74%';
  deskBox.append(btn);
 
- let f=0,req=0,lastT=null,images=folioImages,prev=-1,disposed=false,openingReader=false;
+ let f=0,req=0,lastT=null,images=folioImages,prev=-1,animDir=0,disposed=false,openingReader=false;
  function paint(){
   const pool=images||getPartialFolios();
-  const idx=Math.round(f*steps);if(idx===prev||!pool)return;
-  const bmp=pool[idx]||(idx===steps?pool[steps]:pool[0]);if(!bmp)return;
-  const [fx,fy]=frames[idx];ctx.clearRect(0,0,rw,rh);ctx.drawImage(bmp,fx,fy);
-  closedImg.style.display='none';prev=idx;pageCanvas.dataset.frame=idx;
+  if(!pool)return;
+  const idx=Math.round(f*steps);
+  const k=pickFolioFrame(pool,idx,prev,animDir===1);
+  if(k<0||k===prev)return;
+  const bmp=pool[k];if(!bmp)return;
+  const [fx,fy]=frames[k];ctx.clearRect(0,0,rw,rh);ctx.drawImage(bmp,fx,fy);
+  closedImg.style.display='none';prev=k;pageCanvas.dataset.frame=k;
  }
  function animateTo(target,onDone){
+  animDir=target?1:0;
   cancelAnimationFrame(req);req=0;lastT=null;
   if(minimalMotion.matches){f=target;paint();onDone?.();return}
   const run=now=>{
@@ -6966,9 +7166,11 @@ function mountMobileDeskJournal(deskBox,homeRoom){
   if(passage||openingReader||disposed)return;
   openingReader=true;btn.setAttribute('aria-expanded','true');
   foley('paper1','journal',.72,.90);
-  ensureFolios(true).then(arr=>{
+  // Start opening right as the 17 keyframes are ready (already warmed during intro -> instant!)
+  // while remaining frames continue streaming quietly in background.
+  ensureFolios(true).then(arr=>{if(!disposed)images=arr});
+  ensureFolioKeyframes(true).then(()=>{
    if(disposed)return;
-   images=arr;
    animateTo(1,()=>{
     if(disposed)return;
     current='reader';
@@ -7704,9 +7906,10 @@ function mobileAcgShelf(){
  function rotate(dir=1,lead=0){
   if(busy||passage||closeOverlay||disposed)return;
   busy=true;room.dataset.action='rotating';
+  const from=turn,to=shelfMod(turn+dir);let done=false;
+  if(!drawn[to])drawFace(to);
   // Unhide all 4 faces before starting the true 3D spin!
   for(let i=0;i<4;i++){faces[i].classList.remove('isHiddenIdle','isActive');faces[i].inert=true}
-  const from=turn,to=shelfMod(turn+dir);let done=false;
   const settle=()=>{
    if(disposed||done)return;done=true;turn=from+dir;face=to;prefs.turn=turn;
    paintCube(turn*90);setDialPos(turn*90);updateChrome();busy=false;room.dataset.action='idle';stopTurn=null;
@@ -7981,7 +8184,10 @@ function mobileAcgShelf(){
   };
  }
 
+ const drawn=[false,false,false,false];
+ let idleFaceTimer=0,idleFaceTimer2=0;
  function drawFace(i){
+  drawn[i]=true;
   const tiers=tierBoxes[i];tiers.replaceChildren();
   const {pg,max,entries,plus}=getPageInfo(i);
   for(const b of filterMaps[i])b.setAttribute('aria-pressed',String(b.dataset.filter===prefs.filter[i]));
@@ -8031,14 +8237,16 @@ function mobileAcgShelf(){
   }
  }
 
- for(let i=0;i<4;i++)drawFace(i);
+ drawFace(face);
  syncCubeGeometry();setDialPos(turn*90);updateChrome();
  room.dataset.action='idle';
+ idleFaceTimer=setTimeout(()=>{if(!disposed)for(const k of [(face+1)%4,(face+3)%4])if(!drawn[k])drawFace(k)},1050);
+ idleFaceTimer2=setTimeout(()=>{if(!disposed){const opp=(face+2)%4;if(!drawn[opp])drawFace(opp)}},2200);
  attachSwipe(vp,()=>rotate(1),()=>rotate(-1));
 
  activeSection={
   back(){if(closeOverlay){closeOverlay();return true}if(busy){stopTurn?.();return true}return false},
-  dispose(){disposed=true;stop?.();ro.disconnect();scopes.abort();quiet('shelf')}
+  dispose(){disposed=true;clearTimeout(idleFaceTimer);clearTimeout(idleFaceTimer2);stop?.();ro.disconnect();scopes.abort();quiet('shelf')}
  };
 }
 
@@ -8346,7 +8554,8 @@ function show(key,restore=false){
   const c=crop(view,'home','无水硫酸铜的实验室。展示柜左列上格是牧濑红莉栖，下格是椎名真由理；右列是学业、ACG、回忆、相册四层书柜。右侧是电子屏、六位辉光钟和一本《实验日志》。');
   if(!labIntroPlayed){c.img.fetchPriority='high';playLabIntro(c.img)}
   attachTerminal(c);attachClock(c);cabinet(c,restore&&!fromReader,comingBack);mountJournal(c,fromReader);window.scrollTo(0,0);
-  setTimeout(()=>{if(current==='home')ensureForged()},1100);
+  c.img.decode().then(()=>{if(current==='home'&&typeof warmFolioKeyframes==='function')warmFolioKeyframes()}).catch(()=>{});
+  setTimeout(()=>{if(current==='home'){if(typeof warmFoley==='function')warmFoley();ensureForged()}},1550);
   return;
  }
  if(key==='kurisu'||key==='mayuri'){const index=key==='kurisu'?0:1;pos=doorNames[4+index];help=index?'横向拖动环视；双击复位。':'横向拖动环视，滚轮缩放，按住 Shift 拖动平移；双击复位。';inspectCollection(index)}
