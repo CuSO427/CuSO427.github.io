@@ -25,8 +25,23 @@ IMG_DIR = REPO_ROOT / 'assets' / 'img'
 IMG_DIR.mkdir(parents=True, exist_ok=True)
 
 NINTENDO_CLIENT_ID = '5c38e31cd085304b'
-NINTENDO_UA = 'com.nintendo.znej/1.6.0 (Android)'
+NINTENDO_UA = 'com.nintendo.znej/2.6.0 (Android)'
 DEFAULT_STEAM_ID = '76561199024059089'
+
+# Curated Simplified Chinese titles for Nintendo titles (since gentry-locale only returns ja-JP / en-US).
+# Any future new game not listed here is auto-resolved via Bangumi Games API (type=4) with en-US/ja-JP fallback!
+SWITCH_CN_TITLES = {
+    '01007ef00011e000': '塞尔达传说：旷野之息 NS2 版',
+    '0100f2c0115b6000': '塞尔达传说：王国之泪 NS2 版',
+    '0400486024dec000': '塞尔达传说：时之笛',
+    '01006a800016e000': '任天堂明星大乱斗 特别版',
+    '0100bf70140ee000': '弹丸论破：希望学园与绝望高中生 周年版',
+    '01002da013484000': '塞尔达传说：御天之剑 HD',
+    '01002ab007fd2000': '塞尔达无双：海拉鲁全明星 豪华版',
+    '01008cf01baac000': '塞尔达传说：智慧的再现',
+    '01006bb00c6f0000': '塞尔达传说：织梦岛',
+    '010039f010e14000': '南梦宫博物馆合集',
+}
 
 
 def make_opener():
@@ -318,6 +333,35 @@ def parse_iso_date(ts):
     return m.group(1) if m else ''
 
 
+def resolve_switch_cn_title(tid, ja_name, en_name, prev_title=''):
+    if tid in SWITCH_CN_TITLES:
+        return SWITCH_CN_TITLES[tid]
+    if prev_title:
+        return prev_title
+    # Try Bangumi v0 Games search (type=4) for clean official Chinese localization on new titles
+    for q in (ja_name, en_name):
+        q = (q or '').strip()
+        if not q:
+            continue
+        clean_q = re.sub(r'\s*[-–—]?\s*Nintendo Switch 2 Edition$', '', q, flags=re.I).strip()
+        try:
+            resp = http_post_json(
+                'https://api.bgm.tv/v0/search/subjects?limit=3',
+                {'keyword': clean_q, 'filter': {'type': [4]}},
+                headers={'User-Agent': 'CuSO427-Lab/1.2 (https://cuso427.github.io)'},
+                timeout=10,
+            )
+            for row in (resp.get('data') or []):
+                cn = (row.get('name_cn') or '').strip()
+                orig = (row.get('name') or '').strip()
+                if cn and (clean_q.lower() in orig.lower() or orig.lower() in clean_q.lower() or clean_q.lower() == cn.lower()):
+                    suffix = ' NS2 版' if 'Nintendo Switch 2 Edition' in q else ''
+                    return cn + suffix
+        except Exception:
+            pass
+    return en_name or ja_name
+
+
 def sync_nintendo(existing_switch_map):
     session_token = (os.environ.get('NINTENDO_SESSION_TOKEN') or '').strip()
     if not session_token:
@@ -340,61 +384,59 @@ def sync_nintendo(existing_switch_map):
         print(f'[Nintendo] Warning: token exchange failed ({e}) — preserving existing Switch 2 records.')
         return list(existing_switch_map.values()), False
 
-    hdrs = {
+    ep = 'https://app-api.znej.nintendo.com/api/v2.0/users/me/play_histories'
+    ja_payload = http_get_json(ep, headers={
         'User-Agent': NINTENDO_UA,
         'Accept': 'application/json',
-        'Accept-Language': 'zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7',
+        'gentry-locale': 'ja-JP',
+        'Accept-Language': 'ja-JP',
         'Authorization': f'Bearer {access_token}',
-    }
-    payload = None
-    for ep in (
-        'https://app-api.znej.nintendo.com/api/v2.0/users/me/play_histories',
-        'https://mypage-api.entry.nintendo.co.jp/api/v1/users/me/play_histories',
-    ):
-        payload = http_get_json(ep, headers=hdrs, timeout=20)
-        if isinstance(payload, dict) and (
-            'playHistories' in payload or 'play_histories' in payload or 'recentPlayHistories' in payload
-        ):
-            print(f'[Nintendo] Fetched play histories from {ep}')
-            break
-    if not isinstance(payload, dict):
+    }, timeout=20)
+    en_payload = http_get_json(ep, headers={
+        'User-Agent': NINTENDO_UA,
+        'Accept': 'application/json',
+        'gentry-locale': 'en-US',
+        'Accept-Language': 'en-US',
+        'Authorization': f'Bearer {access_token}',
+    }, timeout=20)
+
+    if not isinstance(ja_payload, dict) and not isinstance(en_payload, dict):
         print('[Nintendo] Warning: play_histories unavailable — preserving existing Switch 2 records.')
         return list(existing_switch_map.values()), False
 
-    raw_rows = []
-    for k in ('playHistories', 'play_histories', 'recentPlayHistories', 'recent_play_histories'):
-        arr = payload.get(k)
-        if isinstance(arr, list):
-            raw_rows.extend(arr)
+    en_by_id = {}
+    for row in ((en_payload or {}).get('playHistories') or []):
+        if isinstance(row, dict) and row.get('titleId'):
+            en_by_id[str(row['titleId']).strip().lower()] = row
+
+    ja_by_id = {}
+    for row in ((ja_payload or {}).get('playHistories') or []):
+        if isinstance(row, dict) and row.get('titleId'):
+            ja_by_id[str(row['titleId']).strip().lower()] = row
+
+    all_tids = list(dict.fromkeys([*ja_by_id.keys(), *en_by_id.keys()]))
+    if not all_tids:
+        print('[Nintendo] Warning: empty playHistories — preserving existing Switch 2 records.')
+        return list(existing_switch_map.values()), False
 
     merged = {}
-    for row in raw_rows:
-        if not isinstance(row, dict):
+    for tid in all_tids:
+        jr = ja_by_id.get(tid) or {}
+        er = en_by_id.get(tid) or {}
+        ja_name = str(jr.get('titleName') or '').strip()
+        en_name = str(er.get('titleName') or '').strip()
+        if not ja_name and not en_name:
             continue
-        tid = str(row.get('titleId') or row.get('title_id') or row.get('applicationId') or row.get('application_id') or '').strip()
-        name = str(row.get('titleName') or row.get('title_name') or row.get('name') or '').strip()
-        if not tid or not name:
-            continue
-        mins = int(row.get('totalPlayedMinutes') or row.get('total_played_minutes') or 0)
-        last_at = parse_iso_date(row.get('lastPlayedAt') or row.get('last_played_at') or '')
-        first_at = parse_iso_date(row.get('firstPlayedAt') or row.get('first_played_at') or '')
-        img_url = str(row.get('imageUrl') or row.get('image_url') or row.get('iconUrl') or row.get('icon_url') or '').strip()
-        dev = str(row.get('deviceType') or row.get('device_type') or row.get('platform') or '').strip()
+        mins = max(int(jr.get('totalPlayedMinutes') or 0), int(er.get('totalPlayedMinutes') or 0))
+        last_at = max(parse_iso_date(jr.get('lastPlayedAt') or ''), parse_iso_date(er.get('lastPlayedAt') or ''))
+        first_at = parse_iso_date(jr.get('firstPlayedAt') or er.get('firstPlayedAt') or '')
+        img_url = str(er.get('imageUrl') or jr.get('imageUrl') or '').strip()
+        dev = str(jr.get('platform') or er.get('platform') or '').strip()
+        merged[tid] = {
+            'titleId': tid, 'jaName': ja_name, 'enName': en_name, 'minutes': mins,
+            'date': last_at or first_at, 'imageUrl': img_url, 'device': dev,
+        }
 
-        cur = merged.get(tid)
-        if cur:
-            cur['minutes'] = max(cur['minutes'], mins)
-            if last_at and last_at > cur['date']:
-                cur['date'] = last_at
-            if not cur['imageUrl'] and img_url:
-                cur['imageUrl'] = img_url
-        else:
-            merged[tid] = {
-                'titleId': tid, 'title': name, 'minutes': mins,
-                'date': last_at or first_at, 'imageUrl': img_url, 'device': dev,
-            }
-
-    # Keep any previously recorded Switch games that aged out of Nintendo's recent window, updating matched ones
     out_map = dict(existing_switch_map)
 
     def build_switch_entry(item):
@@ -404,11 +446,13 @@ def sync_nintendo(existing_switch_map):
         save_switch_cover(tid, item['imageUrl'])
         mins = max(int(item['minutes'] or 0), int(prev.get('minutes') or 0))
         date_str = item['date'] or prev.get('date', '')
+        title = resolve_switch_cn_title(tid, item['jaName'], item['enName'], prev.get('title', ''))
+        aliases = [x for x in dict.fromkeys([item['enName'], item['jaName'], 'Nintendo Switch 2 NS2 Switch']) if x and x != title]
         return {
             'face': 2, 'id': gid, 'platform': 'switch',
             'device': 'Nintendo Switch 2',
-            'gameId': tid, 'title': item['title'],
-            'alias': 'Nintendo Switch 2 NS2 Switch',
+            'gameId': tid, 'title': title,
+            'alias': ' / '.join(aliases),
             'minutes': mins,
             'achUnlocked': None, 'achTotal': None,
             'date': date_str, 'link': '',
