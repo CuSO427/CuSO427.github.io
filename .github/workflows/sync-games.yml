@@ -1,0 +1,48 @@
+name: Auto-Sync Steam & Nintendo Switch 2 Games
+
+on:
+  schedule:
+    # Runs automatically every day at 04:00 Beijing Time (20:00 UTC)
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-games
+  cancel-in-progress: false
+
+jobs:
+  sync-games:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Pillow for cover optimization
+        run: python -m pip install --upgrade pip pillow
+
+      - name: Sync Steam & Nintendo Switch 2 libraries
+        env:
+          STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
+          STEAM_ID: ${{ secrets.STEAM_ID }}
+          NINTENDO_SESSION_TOKEN: ${{ secrets.NINTENDO_SESSION_TOKEN }}
+        run: python .github/scripts/sync_games.py
+
+      - name: Commit and push updated games if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/data/games.js assets/img/artg-*.webp 2>/dev/null || git add assets/data/games.js
+          if git diff --cached --quiet; then
+            echo "No game library changes today."
+          else
+            git commit -m "chore: auto-sync Steam & Nintendo Switch 2 playtime"
+            git push
+          fi

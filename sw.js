@@ -1,5 +1,5 @@
 // Lab-23 Versioned Service Worker (instant repeat loads & offline resilience on GitHub Pages)
-const SHELL_CACHE = 'lab23-shell-08db740bde';
+const SHELL_CACHE = 'lab23-shell-665feed549';
 const MEDIA_CACHE = 'lab23-media-v1';
 const DATA_CACHE = 'lab23-data-v1';
 const PRECACHE_SHELL = ['./', './index.html'];
@@ -90,6 +90,21 @@ async function cacheFirstData(req, url) {
   return resp;
 }
 
+async function networkFirstData(req) {
+  const cache = await caches.open(DATA_CACHE);
+  const netPromise = fetch(req, { cache: 'no-cache' }).then(resp => {
+    if (resp && resp.ok && resp.type === 'basic') {
+      cache.put(req, resp.clone()).catch(() => {});
+      return resp;
+    }
+    return null;
+  }).catch(() => null);
+  const cached = await cache.match(req);
+  if (!cached) return (await netPromise) || fetch(req);
+  const fastNet = await Promise.race([netPromise, new Promise(r => setTimeout(() => r(null), 1800))]);
+  return fastNet || cached;
+}
+
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -99,6 +114,8 @@ self.addEventListener('fetch', event => {
 
   if (req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('/index.html')) {
     event.respondWith(handleNavigation(req));
+  } else if (url.pathname.endsWith('/assets/data/games.js')) {
+    event.respondWith(networkFirstData(req));
   } else if (url.pathname.includes('/assets/img/')) {
     event.respondWith(cacheFirstMedia(req));
   } else if (url.pathname.includes('/assets/data/')) {
