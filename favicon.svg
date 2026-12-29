@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="62%">
+      <stop offset="0%" stop-color="#221912"/>
+      <stop offset="52%" stop-color="#101822"/>
+      <stop offset="100%" stop-color="#070b10"/>
+    </radialGradient>
+    <linearGradient id="brass" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f2d699"/>
+      <stop offset="48%" stop-color="#b98b48"/>
+      <stop offset="100%" stop-color="#694a22"/>
+    </linearGradient>
+    <radialGradient id="nixieGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fff4cc" stop-opacity="0.96"/>
+      <stop offset="32%" stop-color="#ffa93d" stop-opacity="0.62"/>
+      <stop offset="68%" stop-color="#d95814" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#d95814" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="crystalTop" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#fff8df"/>
+      <stop offset="45%" stop-color="#ffc35c"/>
+      <stop offset="100%" stop-color="#e36d1d"/>
+    </linearGradient>
+    <linearGradient id="crystalSide" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#64c8ff"/>
+      <stop offset="55%" stop-color="#1e6fb8"/>
+      <stop offset="100%" stop-color="#0e3460"/>
+    </linearGradient>
+    <linearGradient id="orbitGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#6ecbff" stop-opacity="0.88"/>
+      <stop offset="50%" stop-color="#f5d593" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#ff9938" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Deep midnight Lab rounded square badge with brushed antique brass border -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="13.25" fill="none" stroke="url(#brass)" stroke-width="2.4"/>
+
+  <!-- Warm Nixie ambient glow -->
+  <circle cx="32" cy="32" r="24" fill="url(#nixieGlow)"/>
+
+  <!-- Steins;Gate satellite orbit ring (back half) -->
+  <g transform="rotate(-24 32 32)">
+    <ellipse cx="32" cy="32" rx="22.5" ry="8.2" fill="none" stroke="url(#orbitGrad)" stroke-width="2.4" opacity="0.9"/>
+  </g>
+
+  <!-- Faceted CuSO4 crystal + Nixie glowing core -->
+  <!-- Lower-right sapphire copper-sulfate crystal facets -->
+  <polygon points="32,12 45,32 32,52 19,32" fill="url(#crystalSide)"/>
+  <!-- Upper-left warm Nixie amber-gold illuminated facets -->
+  <polygon points="32,12 45,32 32,34 19,32" fill="url(#crystalTop)"/>
+  <polygon points="32,12 32,52 19,32" fill="#ffd98a" opacity="0.34"/>
+  <!-- Crisp inner glowing filament diamond -->
+  <polygon points="32,20 39.5,32 32,44 24.5,32" fill="#fff7dc" opacity="0.92"/>
+  <circle cx="32" cy="32" r="4.2" fill="#ffffff"/>
+
+  <!-- Orbiting satellite node -->
+  <g transform="rotate(-24 32 32)">
+    <circle cx="52.5" cy="32" r="3.4" fill="#ffe6a3" stroke="#18120c" stroke-width="1"/>
+  </g>
+</svg>
