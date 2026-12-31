@@ -1,5 +1,5 @@
 // Lab-23 Versioned Service Worker (instant repeat loads & offline resilience on GitHub Pages)
-const SHELL_CACHE = 'lab23-shell-670f827341';
+const SHELL_CACHE = 'lab23-shell-dd84933cb9';
 const MEDIA_CACHE = 'lab23-media-v1';
 const DATA_CACHE = 'lab23-data-v1';
 const PRECACHE_SHELL = ['./', './index.html'];
